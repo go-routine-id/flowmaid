@@ -186,12 +186,11 @@ const NARROW_HIT_SLACK: usize = 2;
 /// search budget) 1 396 -> 1 739 `route()` defects (B8b P2). Both now
 /// keep the walk in source order, as before 0.35.
 const WALK_MAX_ELEMENTS: usize = 400;
-/// How many times deeper than the greedy cycle breakers' layering the
-/// walk's may be before the greedy marks replace the walk's ([`rank`]).
-const STRETCH_FACTOR: usize = 2;
-/// How many times more real edges than the greedy cycle breakers the
-/// walk must reverse before the greedy marks replace its own ([`rank`]).
-const REVERSAL_FACTOR: usize = 4;
+/// How many times more links than declaration order the walk must
+/// reverse before declaration order replaces its marks ([`rank`]).
+const REVERSAL_FACTOR: usize = 2;
+/// ... and how much deeper its layering must be, as a fraction: 5/4.
+const STRETCH: (usize, usize) = (5, 4);
 /// Crossings one edge-through-node skeleton hit ([`node_hits`]) weighs
 /// when a narrowing step adds hits past NARROW_HIT_SLACK: the step must
 /// save more crossings than this many per hit it adds. A line struck
@@ -2574,23 +2573,22 @@ fn rank(
 
     // Past WALK_MAX_ELEMENTS only one walk runs, and a walk that takes a
     // reversed link as a tree edge turns the forward links it closes
-    // against: 50 back edges stretched a 50-layer graph to 350 layers.
-    // The greedy order of `greedy_back` keeps few links against the flow
-    // whatever the walk, but it breaks cycles by degree: in a chain with
-    // loops it cuts the chain where the walk cuts the loops, and a deep
-    // graph comes out shallow (a 260-stage pipeline with retries, a
-    // 140-step approval flow). Depth alone cannot tell that from a
-    // stretched layering, so the walk's marks go only where its layering
-    // is STRETCH_FACTOR times deeper *and* it reverses REVERSAL_FACTOR
-    // times as many real edges: the stretched walk reverses 8 to 30
-    // times what greedy does, every graph that is deep by nature 1.9
-    // times at most. Random graphs, with the walk reversing 1.5 to 1.9
-    // times as many, keep the walk (see WALK_MAX_ELEMENTS).
+    // against: 50 back edges stretched a 50-layer graph to 350 layers
+    // (#151). A flowchart is mostly written along its flow, so there the
+    // links pointing back to a node declared earlier are the real back
+    // edges, and few. They are the marks where the walk reverses
+    // REVERSAL_FACTOR times as many links and its layering is STRETCH
+    // times as deep. In a chain with loops both reverse the same links,
+    // and in a random graph declaration order reverses more, so those
+    // keep the walk. A cycle breaker that goes by degree (Eades, Lin and
+    // Smyth) reverses fewer links still, but cuts a chain whose steps
+    // all go back to the start of their phase at each phase and lays
+    // the phases side by side.
     if walk == Walk::Source && blocks.is_none() {
-        let alt = greedy_back(&adj, nlinks);
-        let reversed = |b: &[bool]| b[..ne].iter().filter(|&&x| x).count();
+        let alt = declared_back(&adj, n, nlinks);
+        let reversed = |b: &[bool]| b.iter().filter(|&&x| x).count();
         if reversed(&alt) * REVERSAL_FACTOR <= reversed(&back)
-            && layer_depth(&adj, &alt, n) * STRETCH_FACTOR <= layer_depth(&adj, &back, n)
+            && layer_depth(&adj, &alt, n) * STRETCH.0 <= layer_depth(&adj, &back, n) * STRETCH.1
         {
             back = alt;
         }
@@ -2721,83 +2719,30 @@ fn layer_depth(adj: &[Vec<(usize, usize)>], back: &[bool], n: usize) -> usize {
     deepest + 1
 }
 
-/// Cycle breakers by the greedy feedback-arc-set order of Eades, Lin and
-/// Smyth: sinks go last, sources first, and otherwise the node with the
-/// most out-links over in-links goes next; a link pointing back along
-/// that order is a breaker. `adj[u]` holds `(target, link id)`; a
-/// self-loop is a breaker. Ties go to the lowest node, so the result
-/// does not depend on a hash order. O((V + E) log V).
-fn greedy_back(adj: &[Vec<(usize, usize)>], nlinks: usize) -> Vec<bool> {
-    use std::collections::BTreeSet;
-    let nx = adj.len();
-    let mut radj: Vec<Vec<usize>> = vec![Vec::new(); nx];
-    let mut out = vec![0i64; nx];
-    let mut inn = vec![0i64; nx];
-    for (u, links) in adj.iter().enumerate() {
-        for &(v, _) in links.iter().filter(|&&(v, _)| v != u) {
-            radj[v].push(u);
-            out[u] += 1;
-            inn[v] += 1;
+/// Cycle breakers by declaration order: a link on a cycle that goes back
+/// to a node declared earlier, or to its own node. A link on no cycle is
+/// kept however its ends were declared (a source first mentioned late).
+/// A hub (nodes `n..`) stands right after the last of its sources. The
+/// kept links of a cycle's component all point along one total order, so
+/// no cycle is left. `adj[u]` holds `(target, link id)`.
+fn declared_back(adj: &[Vec<(usize, usize)>], n: usize, nlinks: usize) -> Vec<bool> {
+    // (declared position, 0 for a node / 1 + index for a hub).
+    let mut at: Vec<(usize, usize)> = (0..adj.len())
+        .map(|v| if v < n { (v, 0) } else { (0, v - n + 1) })
+        .collect();
+    for (u, links) in adj.iter().enumerate().take(n) {
+        for &(v, _) in links.iter().filter(|&&(v, _)| v >= n) {
+            at[v].0 = at[v].0.max(u);
         }
     }
-    // Keyed (out - in, reversed id): the largest key is the best node.
-    let key = |v: usize, out: &[i64], inn: &[i64]| (out[v] - inn[v], nx - v);
-    let mut rest: BTreeSet<(i64, usize)> = (0..nx).map(|v| key(v, &out, &inn)).collect();
-    let mut sinks: Vec<usize> = (0..nx).rev().filter(|&v| out[v] == 0).collect();
-    let mut sources: Vec<usize> = (0..nx).rev().filter(|&v| inn[v] == 0).collect();
-    let mut gone = vec![false; nx];
-    let (mut head, mut tail): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
-    for _ in 0..nx {
-        let (v, to_tail) = loop {
-            if let Some(v) = sinks.pop() {
-                if !gone[v] && out[v] == 0 {
-                    break (v, true);
-                }
-            } else if let Some(v) = sources.pop() {
-                if !gone[v] && inn[v] == 0 {
-                    break (v, false);
-                }
-            } else {
-                let &(_, r) = rest.iter().next_back().expect("a node is left");
-                break (nx - r, false);
-            }
-        };
-        gone[v] = true;
-        rest.remove(&key(v, &out, &inn));
-        let (outs, ins): (Vec<usize>, Vec<usize>) = (
-            adj[v].iter().map(|&(t, _)| t).filter(|&t| t != v).collect(),
-            radj[v].clone(),
-        );
-        for t in outs.into_iter().filter(|&t| !gone[t]) {
-            rest.remove(&key(t, &out, &inn));
-            inn[t] -= 1;
-            rest.insert(key(t, &out, &inn));
-            if inn[t] == 0 {
-                sources.push(t);
-            }
-        }
-        for u in ins.into_iter().filter(|&u| !gone[u]) {
-            rest.remove(&key(u, &out, &inn));
-            out[u] -= 1;
-            rest.insert(key(u, &out, &inn));
-            if out[u] == 0 {
-                sinks.push(u);
-            }
-        }
-        if to_tail {
-            tail.push(v);
-        } else {
-            head.push(v);
-        }
-    }
-    let mut at = vec![0usize; nx];
-    for (i, &v) in head.iter().chain(tail.iter().rev()).enumerate() {
-        at[v] = i;
-    }
+    let links: Vec<(usize, usize)> = (adj.iter().enumerate())
+        .flat_map(|(u, links)| links.iter().map(move |&(v, _)| (u, v)))
+        .collect();
+    let comp = components(adj.len(), &links);
     let mut back = vec![false; nlinks];
     for (u, links) in adj.iter().enumerate() {
         for &(v, ei) in links {
-            back[ei] = u == v || at[u] > at[v];
+            back[ei] = comp[u] == comp[v] && at[u] >= at[v];
         }
     }
     back
@@ -9997,6 +9942,27 @@ mod tests {
             rank(&g, &[], 0, None, Walk::Source, None).layer
         );
         assert_ne!(small, layers(&big), "the walks lay the cycle out alike");
+    }
+
+    /// [`declared_back`] marks only links on a cycle: a late-declared
+    /// source is no back edge, a self-loop is one, and a cycle through a
+    /// rank-only hub is broken where it goes back up the declarations.
+    #[test]
+    fn declaration_order_breaks_cycles_only() {
+        // 0 -> 1 -> 2 -> 0, 2 -> 2, and 3 (declared last) -> 1.
+        let adj = vec![
+            vec![(1, 0)],
+            vec![(2, 1)],
+            vec![(0, 2), (2, 3)],
+            vec![(1, 4)],
+        ];
+        assert_eq!(declared_back(&adj, 4, 5), [false, false, true, true, false]);
+        // 0 -> 1 -> hub 3 -> 2 -> 0: the hub stands after node 1.
+        let adj = vec![vec![(1, 0)], vec![(3, 1)], vec![(0, 2)], vec![(2, 3)]];
+        assert_eq!(declared_back(&adj, 3, 4), [false, false, true, false]);
+        // 0 -> 1 -> hub 2 -> 0: the hub's own link goes back.
+        let adj = vec![vec![(1, 0)], vec![(2, 1)], vec![(0, 2)]];
+        assert_eq!(declared_back(&adj, 2, 3), [false, false, true]);
     }
 
     /// A wrap candidate (report M11) splits the siblings sharing their
