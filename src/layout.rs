@@ -186,6 +186,11 @@ const NARROW_HIT_SLACK: usize = 2;
 /// search budget) 1 396 -> 1 739 `route()` defects (B8b P2). Both now
 /// keep the walk in source order, as before 0.35.
 const WALK_MAX_ELEMENTS: usize = 400;
+/// How many times more links than declaration order the walk must
+/// reverse before declaration order replaces its marks ([`rank`]).
+const REVERSAL_FACTOR: usize = 2;
+/// ... and how much deeper its layering must be, as a fraction: 5/4.
+const STRETCH: (usize, usize) = (5, 4);
 /// Crossings one edge-through-node skeleton hit ([`node_hits`]) weighs
 /// when a narrowing step adds hits past NARROW_HIT_SLACK: the step must
 /// save more crossings than this many per hit it adds. A line struck
@@ -2566,6 +2571,29 @@ fn rank(
         }
     }
 
+    // Past WALK_MAX_ELEMENTS only one walk runs, and a walk that takes a
+    // reversed link as a tree edge turns the forward links it closes
+    // against: 50 back edges stretched a 50-layer graph to 350 layers
+    // (#151). A flowchart is mostly written along its flow, so there the
+    // links pointing back to a node declared earlier are the real back
+    // edges, and few. They are the marks where the walk reverses
+    // REVERSAL_FACTOR times as many links and its layering is STRETCH
+    // times as deep. In a chain with loops both reverse the same links,
+    // and in a random graph declaration order reverses more, so those
+    // keep the walk. A cycle breaker that goes by degree (Eades, Lin and
+    // Smyth) reverses fewer links still, but cuts a chain whose steps
+    // all go back to the start of their phase at each phase and lays
+    // the phases side by side.
+    if walk == Walk::Source && blocks.is_none() {
+        let alt = declared_back(&adj, n, nlinks);
+        let reversed = |b: &[bool]| b.iter().filter(|&&x| x).count();
+        if reversed(&alt) * REVERSAL_FACTOR <= reversed(&back)
+            && layer_depth(&adj, &alt, n) * STRETCH.0 <= layer_depth(&adj, &back, n) * STRETCH.1
+        {
+            back = alt;
+        }
+    }
+
     // Block mode: the marks above are the raw marks of the block
     // layering, which does the rest.
     if let (Some(nc), Some(links)) = (node_cluster, blocks) {
@@ -2661,6 +2689,63 @@ fn rank(
         layer,
         blocks: None,
     }
+}
+
+/// Layers the longest-path layering of `adj` takes with `back` links
+/// left out (nodes `n..` are hubs, which add no layer), as [`rank`]
+/// lays it out.
+fn layer_depth(adj: &[Vec<(usize, usize)>], back: &[bool], n: usize) -> usize {
+    let nx = adj.len();
+    let mut indeg = vec![0usize; nx];
+    for links in adj {
+        for &(v, _) in links.iter().filter(|&&(_, ei)| !back[ei]) {
+            indeg[v] += 1;
+        }
+    }
+    let mut layer = vec![0usize; nx];
+    let mut q: VecDeque<usize> = (0..nx).filter(|&v| indeg[v] == 0).collect();
+    let mut deepest = 0;
+    while let Some(u) = q.pop_front() {
+        deepest = deepest.max(layer[u]);
+        let step = usize::from(u < n);
+        for &(v, _) in adj[u].iter().filter(|&&(_, ei)| !back[ei]) {
+            layer[v] = layer[v].max(layer[u] + step);
+            indeg[v] -= 1;
+            if indeg[v] == 0 {
+                q.push_back(v);
+            }
+        }
+    }
+    deepest + 1
+}
+
+/// Cycle breakers by declaration order: a link on a cycle that goes back
+/// to a node declared earlier, or to its own node. A link on no cycle is
+/// kept however its ends were declared (a source first mentioned late).
+/// A hub (nodes `n..`) stands right after the last of its sources. The
+/// kept links of a cycle's component all point along one total order, so
+/// no cycle is left. `adj[u]` holds `(target, link id)`.
+fn declared_back(adj: &[Vec<(usize, usize)>], n: usize, nlinks: usize) -> Vec<bool> {
+    // (declared position, 0 for a node / 1 + index for a hub).
+    let mut at: Vec<(usize, usize)> = (0..adj.len())
+        .map(|v| if v < n { (v, 0) } else { (0, v - n + 1) })
+        .collect();
+    for (u, links) in adj.iter().enumerate().take(n) {
+        for &(v, _) in links.iter().filter(|&&(v, _)| v >= n) {
+            at[v].0 = at[v].0.max(u);
+        }
+    }
+    let links: Vec<(usize, usize)> = (adj.iter().enumerate())
+        .flat_map(|(u, links)| links.iter().map(move |&(v, _)| (u, v)))
+        .collect();
+    let comp = components(adj.len(), &links);
+    let mut back = vec![false; nlinks];
+    for (u, links) in adj.iter().enumerate() {
+        for &(v, ei) in links {
+            back[ei] = comp[u] == comp[v] && at[u] >= at[v];
+        }
+    }
+    back
 }
 
 /// A clustered layout graph's layering as blocks and as it was before
@@ -9857,6 +9942,27 @@ mod tests {
             rank(&g, &[], 0, None, Walk::Source, None).layer
         );
         assert_ne!(small, layers(&big), "the walks lay the cycle out alike");
+    }
+
+    /// [`declared_back`] marks only links on a cycle: a late-declared
+    /// source is no back edge, a self-loop is one, and a cycle through a
+    /// rank-only hub is broken where it goes back up the declarations.
+    #[test]
+    fn declaration_order_breaks_cycles_only() {
+        // 0 -> 1 -> 2 -> 0, 2 -> 2, and 3 (declared last) -> 1.
+        let adj = vec![
+            vec![(1, 0)],
+            vec![(2, 1)],
+            vec![(0, 2), (2, 3)],
+            vec![(1, 4)],
+        ];
+        assert_eq!(declared_back(&adj, 4, 5), [false, false, true, true, false]);
+        // 0 -> 1 -> hub 3 -> 2 -> 0: the hub stands after node 1.
+        let adj = vec![vec![(1, 0)], vec![(3, 1)], vec![(0, 2)], vec![(2, 3)]];
+        assert_eq!(declared_back(&adj, 3, 4), [false, false, true, false]);
+        // 0 -> 1 -> hub 2 -> 0: the hub's own link goes back.
+        let adj = vec![vec![(1, 0)], vec![(2, 1)], vec![(0, 2)]];
+        assert_eq!(declared_back(&adj, 2, 3), [false, false, true]);
     }
 
     /// A wrap candidate (report M11) splits the siblings sharing their

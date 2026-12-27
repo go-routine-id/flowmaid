@@ -2593,7 +2593,7 @@ fn seg_heading_at(from: (f64, f64), seg: Seg, u: f64) -> Option<(f64, f64)> {
         t = (c.0 - a.0, c.1 - a.1);
     }
     let l = t.0.hypot(t.1);
-    (l > 1e-12).then(|| (t.0 / l, t.1 / l))
+    (l > 1e-12).then_some((t.0 / l, t.1 / l))
 }
 
 /// The last `reach` px of arc of a path (`froms[i]` where command `i`
