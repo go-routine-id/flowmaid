@@ -7,6 +7,19 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A few back edges no longer stretch a large flowchart** (#151). In a
+  flowchart past 400 nodes and edges, the cycle breakers come from one
+  walk in source order; when it took a back edge as a tree edge it turned
+  the forward edges that close against it, so 50 back edges in a 997-node,
+  50-layer graph made 350 layers, a drawing 35 000 px tall. The links that
+  go back to a node declared earlier are now the cycle breakers where the
+  walk reverses at least twice as many and lays the graph out at least a
+  quarter deeper (that graph: 5 000 px, and laid out in a fraction of the
+  time). Long chains with loops, large random graphs and flowcharts whose
+  lines are not written along the flow are drawn as before.
+
 ## [0.40.2] - 2026-11-19
 
 ### Highlights
