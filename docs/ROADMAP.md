@@ -7,7 +7,7 @@ Where flowmaid is going and how far it has come. Two things are tracked, in two 
 
 The bar for drawing quality: the same source should look as good as it does in mermaid 12.2.0, or better and tidier. flowmaid keeps what mermaid does not offer: zero dependencies, an interactive scene API (drag, re-route, picking), and speed (most hand-written diagrams render in under a millisecond).
 
-Last updated 2026-11-23 (latest release: 0.40.2).
+Last updated 2026-12-28 (latest release: 0.40.3).
 
 ## Done
 
@@ -22,6 +22,7 @@ Last updated 2026-11-23 (latest release: 0.40.2).
 | 0.40.0 | Class diagrams: dotted names, a fan of six without crossings, self-relations kept off a neighbour. State diagrams: a drag inside a composite no longer resizes a fork or join bar. |
 | 0.40.1 | Interactive API: `try_route`, a `route` that turns down positions that do not fit the diagram. A drag past the top-left margin no longer shifts the rest of the drawing. Class diagrams: a declared name with a stray dot is an error, as in mermaid. The first step of subgraphs as blocks (below) is in, switched off. |
 | 0.40.2 | Interactive API: a drag in an ER, class or mindmap diagram redraws only what is attached to a moved box (`route_partial`), and mindmap, sequence, pie, journey, timeline and sankey scenes can be picked (`hit_test`). The first part of step 2 of subgraphs as blocks is in, switched off. |
+| 0.40.3 | Large flowcharts, state and class diagrams with cycles: a few links back to an earlier step no longer stretch the drawing to several times its height. |
 
 [CHANGELOG.md](../CHANGELOG.md) has the details and the measurements for each release.
 

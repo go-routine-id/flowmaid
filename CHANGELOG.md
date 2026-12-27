@@ -7,18 +7,34 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.40.3] - 2026-12-28
+
+### Highlights
+
+A patch release with one layout fix. No public API is added, removed or
+changed, and a diagram of up to 400 nodes and edges together is drawn as
+0.40.2 draws it.
+
+- **Large diagrams with a few back edges keep their natural height**: a
+  997-node flowchart with 50 links back to earlier steps is 4,994 px tall
+  instead of 35,472, and is rendered in about 0.1 s instead of 1.8 s.
+
 ### Fixed
 
-- **A few back edges no longer stretch a large flowchart** (#151). In a
-  flowchart past 400 nodes and edges, the cycle breakers come from one
-  walk in source order; when it took a back edge as a tree edge it turned
-  the forward edges that close against it, so 50 back edges in a 997-node,
-  50-layer graph made 350 layers, a drawing 35 000 px tall. The links that
-  go back to a node declared earlier are now the cycle breakers where the
-  walk reverses at least twice as many and lays the graph out at least a
-  quarter deeper (that graph: 5 000 px, and laid out in a fraction of the
-  time). Long chains with loops, large random graphs and flowcharts whose
-  lines are not written along the flow are drawn as before.
+- **A few back edges no longer stretch a large flowchart, state or class
+  diagram** (#151). Past 400 nodes and edges, the cycle breakers come from
+  one walk in source order; when it took a back edge as a tree edge it
+  turned the forward edges that close against it, so 50 back edges in a
+  997-node, 50-layer graph made 350 layers. The links that go back to a
+  node declared earlier are now the cycle breakers where the walk reverses
+  at least twice as many and lays the graph out at least a quarter deeper.
+  Lines cross less in these drawings (12,555 crossings to 2,671 on a
+  100-layer graph with 3 back edges), but they are packed as tightly as
+  the same graph without back edges, so some have more lines running close
+  together or through a box than the stretched drawing had. Long chains
+  with loops and large random graphs are drawn as before, and so is a
+  diagram whose lines are not written along its flow, which can still come
+  out stretched.
 
 ## [0.40.2] - 2026-11-19
 
